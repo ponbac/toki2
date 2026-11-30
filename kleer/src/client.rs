@@ -2,7 +2,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde::{de::DeserializeOwned, Serialize};
 use std::fmt;
 use std::time::Instant;
-use time::Date;
+use time::{Date, Month};
 use tracing::{field, Instrument};
 
 use crate::types::{
@@ -209,16 +209,19 @@ impl KleerClient {
         self.get(&format!("payroll/user/{user_id}"), &[]).await
     }
 
-    /// Kleer answers a month without a report with a 500 whose body says
-    /// "The requested resource was not found".
+    /// Reads the report paid out in `payout_month`. Kleer numbers its months
+    /// from 0 and rejects any other number with a 500 `InvalidMonthException`.
+    /// It answers a month without a report with a 404, or a 500 whose body
+    /// says "The requested resource was not found".
     pub async fn get_payroll_month_report(
         &self,
         user_id: i64,
-        year: i32,
-        month: u8,
+        payout_year: i32,
+        payout_month: Month,
     ) -> Result<KleerPayrollMonthReport, KleerError> {
+        let month = u8::from(payout_month) - 1;
         self.get(
-            &format!("payroll/monthreport/user/{user_id}/year/{year}/month/{month}"),
+            &format!("payroll/monthreport/user/{user_id}/year/{payout_year}/month/{month}"),
             &[],
         )
         .await

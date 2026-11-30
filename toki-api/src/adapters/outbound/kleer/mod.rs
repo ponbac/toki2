@@ -575,9 +575,10 @@ impl KleerAdapter {
         as_of: Date,
     ) -> Result<Option<Date>, TimeTrackingError> {
         for (year, month) in Self::months_back_from(as_of).take(MONTH_REPORT_LOOKBACK) {
+            let (payout_year, payout_month) = Self::payout_month(year, month);
             match self
                 .client
-                .get_payroll_month_report(self.target_user_id, year, month as u8)
+                .get_payroll_month_report(self.target_user_id, payout_year, payout_month)
                 .await
             {
                 Ok(_) => {
@@ -600,6 +601,14 @@ impl KleerAdapter {
                 month => (year, month.previous()),
             })
         })
+    }
+
+    /// The payout month of the report that covers `month`'s time.
+    fn payout_month(year: i32, month: Month) -> (i32, Month) {
+        match month {
+            Month::December => (year + 1, Month::January),
+            month => (year, month.next()),
+        }
     }
 
     fn inclusive_dates(from: Date, to: Date) -> Vec<Date> {
@@ -1209,6 +1218,7 @@ mod tests {
         KleerEventStatus, KleerProjectActivityAssignment, KleerProjectUserAssignment,
         KleerStatusType,
     };
+    use time::macros::date;
 
     const TARGET_USER_ID: i64 = 987;
 
@@ -1529,19 +1539,119 @@ mod tests {
         .is_none());
     }
 
-    #[test]
-    fn month_report_lookup_steps_back_across_the_year() {
-        let date = Date::from_calendar_date(2026, Month::February, 10).unwrap();
-        let months: Vec<_> = KleerAdapter::months_back_from(date).take(3).collect();
+    /// Serves month reports the way Kleer does: the months in `reports` (API
+    /// year and 0-based month) exist, other months 0 to 11 are missing, and
+    /// any other month is invalid.
+    async fn adapter_with_month_reports(reports: &'static [(i32, i32)]) -> KleerAdapter {
+        use axum::{extract::Path, http::StatusCode, routing::get, Json, Router};
+        use serde_json::json;
 
-        assert_eq!(
-            months,
-            [
-                (2026, Month::February),
-                (2026, Month::January),
-                (2025, Month::December)
-            ]
+        let app = Router::new().route(
+            "/company/company/payroll/monthreport/user/{user}/year/{year}/month/{month}",
+            get(
+                move |Path((user, year, month)): Path<(i64, i32, i32)>| async move {
+                    assert_eq!(user, TARGET_USER_ID);
+                    if !(0..=11).contains(&month) {
+                        let message =
+                            format!("InvalidMonthException: Värde {month} är en ogiltig månad");
+                        let body = Json(json!({ "message": message }));
+                        (StatusCode::INTERNAL_SERVER_ERROR, body)
+                    } else if reports.contains(&(year, month)) {
+                        (
+                            StatusCode::OK,
+                            Json(json!({ "year": year, "month": month })),
+                        )
+                    } else {
+                        let body =
+                            Json(json!({ "message": "The requested resource was not found" }));
+                        (StatusCode::NOT_FOUND, body)
+                    }
+                },
+            ),
         );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        KleerAdapter::with_metadata_cache(
+            KleerCredentials::new("token", "company", Some(format!("http://{address}"))),
+            TARGET_USER_ID,
+            Arc::new(KleerMetadataCache::new()),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn month_report_settles_the_month_before_its_payout_month() {
+        /// Reports as Kleer numbers them, the day of the lookup and the last
+        /// settled day.
+        type Case = (&'static [(i32, i32)], Date, Option<Date>);
+        let cases: [Case; 10] = [
+            (
+                &[(2026, 1)],
+                date!(2026 - 02 - 03),
+                Some(date!(2026 - 01 - 31)),
+            ),
+            (
+                &[(2026, 10)],
+                date!(2026 - 11 - 30),
+                Some(date!(2026 - 10 - 31)),
+            ),
+            (
+                &[(2026, 11)],
+                date!(2026 - 11 - 30),
+                Some(date!(2026 - 11 - 30)),
+            ),
+            (
+                &[(2026, 10)],
+                date!(2026 - 12 - 01),
+                Some(date!(2026 - 10 - 31)),
+            ),
+            (
+                &[(2026, 10), (2026, 11)],
+                date!(2026 - 12 - 15),
+                Some(date!(2026 - 11 - 30)),
+            ),
+            (
+                &[(2026, 11), (2027, 0)],
+                date!(2026 - 12 - 31),
+                Some(date!(2026 - 12 - 31)),
+            ),
+            (
+                &[(2026, 11)],
+                date!(2027 - 01 - 04),
+                Some(date!(2026 - 11 - 30)),
+            ),
+            (
+                &[(2026, 11), (2027, 0)],
+                date!(2027 - 01 - 04),
+                Some(date!(2026 - 12 - 31)),
+            ),
+            (
+                &[(2027, 0)],
+                date!(2027 - 02 - 04),
+                Some(date!(2026 - 12 - 31)),
+            ),
+            (&[], date!(2027 - 01 - 04), None),
+        ];
+
+        for (reports, as_of, settled_through) in cases {
+            let adapter = adapter_with_month_reports(reports).await;
+            let result = adapter.latest_month_report_end(as_of).await;
+            assert!(
+                matches!(&result, Ok(end) if *end == settled_through),
+                "as of {as_of} with {reports:?}: {result:?}, expected {settled_through:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_month_is_not_a_missing_month_report() {
+        assert!(!is_missing_month_report(&KleerError::Response {
+            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            body: r#"{"message":"InvalidMonthException: Värde 12 är en ogiltig månad"}"#
+                .to_string(),
+        }));
     }
 
     #[test]
