@@ -314,8 +314,9 @@ pub struct KleerPayrollUserReadable {
     pub comp_time_balance: Option<f64>,
 }
 
-/// A monthly payroll report. `month` is the month whose time it covers, not
-/// the payout month the Kleer UI names it by.
+/// A monthly payroll report. `year` and `month` are its payout month, which
+/// the Kleer UI names it by and which follows the month whose time it covers.
+/// `month` is 0-based: January is 0 and December is 11.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct KleerPayrollMonthReport {
