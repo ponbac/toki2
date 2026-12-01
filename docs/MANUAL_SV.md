@@ -27,9 +27,30 @@ Toki är en webbapplikation som du når via din webbläsare. Applikationen kan �
 
 ### Installera som app (valfritt)
 
-1. Öppna Toki i Chrome, Edge eller Safari
+**Dator (Chrome eller Edge)**
+
+1. Öppna Toki
 2. Klicka på installationsikonen i adressfältet (eller välj "Installera app" i webbläsarmenyn)
 3. Bekräfta installationen
+
+**Mac (Safari, macOS Sonoma 14 eller senare)**
+
+1. Öppna Toki
+2. Välj **Arkiv > Lägg till i Dock** (File > Add to Dock)
+3. Klicka på **"Lägg till"**
+
+**Android (Chrome)**
+
+1. Öppna Toki
+2. Öppna webbläsarmenyn och välj **"Installera app"** (eller "Lägg till på startskärmen")
+3. Bekräfta installationen
+
+**iPhone och iPad (Safari)**
+
+1. Öppna Toki
+2. Tryck på dela-ikonen och välj **"Lägg till på hemskärmen"** (Add to Home Screen)
+3. Om alternativet **"Öppna som webbapp"** (Open as Web App) visas, låt det vara på
+4. Tryck på **"Lägg till"**
 
 ---
 
@@ -305,7 +326,7 @@ För att få push-notifikationer till din enhet (även när Toki inte är öppet
 5. Klicka på **"Enable Toki notifications"** för att prenumerera på push-notifikationer
 6. Ange ett namn för enheten (t.ex. "Jobbdator" eller "Mobil") så att du kan identifiera den senare
 
-**Tips:** Öppna Toki i webbläsaren på din telefon och följ samma steg ovan för att få push-notifikationer direkt till telefonen.
+**Tips:** Öppna Toki på din telefon och följ samma steg ovan för att få push-notifikationer direkt till telefonen. På Android går det i webbläsaren eller i den installerade appen. På iPhone och iPad (iOS/iPadOS 16.4 eller senare) behöver du först [installera Toki som app](#installera-som-app-valfritt) och öppna den från hemskärmen.
 
 ### Hantera prenumererade enheter
 

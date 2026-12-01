@@ -28,8 +28,8 @@ function LoginComponent() {
     : `${API_URL}/login`;
 
   return (
-    <main className="flex h-screen items-center justify-center">
-      <Card className="min-w-[25rem] max-w-sm">
+    <main className="flex h-screen items-center justify-center px-4">
+      <Card className="w-full max-w-[25rem]">
         <CardHeader>
           <CardTitle>Sign in</CardTitle>
           <CardDescription>
