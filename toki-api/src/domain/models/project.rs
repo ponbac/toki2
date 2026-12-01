@@ -1,5 +1,8 @@
 use super::{ActivityId, ProjectId};
 
+/// Flex hours a booked hour gives unless its activity says otherwise.
+pub const DEFAULT_FLEX_FACTOR: f64 = 1.0;
+
 /// The time-tracking provider and company that project ids belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimeTrackingCompany {
@@ -32,11 +35,13 @@ impl Project {
 }
 
 /// An activity within a project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Activity {
     pub id: ActivityId,
     pub name: String,
     pub project_id: ProjectId,
+    /// Flex hours each booked hour gives.
+    pub flex_factor: f64,
 }
 
 impl Activity {
@@ -49,6 +54,12 @@ impl Activity {
             id: id.into(),
             name: name.into(),
             project_id: project_id.into(),
+            flex_factor: DEFAULT_FLEX_FACTOR,
         }
+    }
+
+    pub fn with_flex_factor(mut self, flex_factor: f64) -> Self {
+        self.flex_factor = flex_factor;
+        self
     }
 }

@@ -12,7 +12,7 @@ use crate::domain::{
         AbsenceChild, AbsenceDayDefault, AbsenceEntry, AbsenceType, ActiveTimer, Activity,
         CreateAbsencesRequest, CreateTimeEntryRequest, EditTimeEntryRequest, FlexBalance,
         NewTimerHistoryEntry, Project, ProjectId, TimeEntry, TimeEntryDayStatus, TimeEntryStatus,
-        TimerHistoryEntry, UserId, WeeklyStats,
+        TimerHistoryEntry, UserId, WeeklyStats, DEFAULT_FLEX_FACTOR,
     },
     ports::{
         inbound::TimeTrackingService,
@@ -36,8 +36,11 @@ impl<C, R> TimeTrackingServiceImpl<C, R> {
     pub fn new(client: Arc<C>, timer_repo: Arc<R>) -> Self {
         Self { client, timer_repo }
     }
+}
 
+impl<C: TimeTrackingClient, R> TimeTrackingServiceImpl<C, R> {
     fn time_entry_from_create_request(
+        &self,
         request: &CreateTimeEntryRequest,
         registration_id: impl Into<String>,
     ) -> TimeEntry {
@@ -57,9 +60,11 @@ impl<C, R> TimeTrackingServiceImpl<C, R> {
         .with_times(Some(request.start_time), Some(request.end_time))
         .with_week_number(date.iso_week())
         .with_status(TimeEntryStatus::Open)
+        .with_flex_factor(self.client.flex_factor(&request.activity_name))
     }
 
     fn time_entry_from_edit_request(
+        &self,
         request: &EditTimeEntryRequest,
         registration_id: impl Into<String>,
     ) -> TimeEntry {
@@ -79,6 +84,7 @@ impl<C, R> TimeTrackingServiceImpl<C, R> {
         .with_times(Some(request.start_time), Some(request.end_time))
         .with_week_number(date.iso_week())
         .with_status(TimeEntryStatus::Open)
+        .with_flex_factor(self.client.flex_factor(&request.activity_name))
     }
 
     fn trimmed_child_name(request: &CreateAbsencesRequest) -> Option<&str> {
@@ -163,6 +169,13 @@ impl<C: TimeTrackingClient, R: TimerHistoryRepository> TimeTrackingService
         self.timer_repo.get_active_timer(user_id).await
     }
 
+    fn timer_flex_factor(&self, timer: &ActiveTimer) -> f64 {
+        timer
+            .activity_name
+            .as_deref()
+            .map_or(DEFAULT_FLEX_FACTOR, |name| self.client.flex_factor(name))
+    }
+
     async fn start_timer(
         &self,
         user_id: &UserId,
@@ -220,7 +233,7 @@ impl<C: TimeTrackingClient, R: TimerHistoryRepository> TimeTrackingService
 
         // Create time entry in the provider
         let timer_id = self.client.create_time_entry(&req).await?;
-        let created_entry = Self::time_entry_from_create_request(&req, timer_id.to_string());
+        let created_entry = self.time_entry_from_create_request(&req, timer_id.to_string());
 
         // Mark the active timer as finished
         self.timer_repo
@@ -392,7 +405,7 @@ impl<C: TimeTrackingClient, R: TimerHistoryRepository> TimeTrackingService
         // Create in provider
         let registration_id = self.client.create_time_entry(request).await?;
         let created_entry =
-            Self::time_entry_from_create_request(request, registration_id.to_string());
+            self.time_entry_from_create_request(request, registration_id.to_string());
 
         // Persist to local timer history
         let entry = NewTimerHistoryEntry {
@@ -422,7 +435,7 @@ impl<C: TimeTrackingClient, R: TimerHistoryRepository> TimeTrackingService
         // Edit in provider (may return a new registration ID if day changed)
         let new_registration_id = self.client.edit_time_entry(request).await?;
         let updated_entry =
-            Self::time_entry_from_edit_request(request, new_registration_id.to_string());
+            self.time_entry_from_edit_request(request, new_registration_id.to_string());
 
         // Update local timer history
         // Check if we have a local record for this registration
@@ -574,6 +587,13 @@ mod tests {
         ) -> Result<WeeklyStats, TimeTrackingError> {
             self.time_info_ranges.lock().unwrap().push(date_range);
             Ok(WeeklyStats::new(100.11, 104.0, 0.0))
+        }
+
+        fn flex_factor(&self, activity_name: &str) -> f64 {
+            match activity_name {
+                "Double flex" => 2.0,
+                _ => DEFAULT_FLEX_FACTOR,
+            }
         }
 
         async fn get_settled_flex_balance(
@@ -784,6 +804,51 @@ mod tests {
         assert!(provider_request.end_time <= after_save);
         assert_eq!(history_end_time, provider_request.end_time);
         assert_eq!(saved_entry.end_time, Some(provider_request.end_time));
+    }
+
+    #[tokio::test]
+    async fn a_timer_and_its_entry_carry_the_activitys_flex_factor() {
+        for (activity, factor) in [("Double flex", 2.0), ("Development", 1.0)] {
+            let timer = ActiveTimer::new(OffsetDateTime::now_utc())
+                .with_project("project-1", "Project")
+                .with_activity("activity-1", activity);
+            let repo = Arc::new(MockTimerHistoryRepository {
+                active_timer: Mutex::new(Some(timer.clone())),
+                saved_end_time: Mutex::new(None),
+            });
+            let service =
+                TimeTrackingServiceImpl::new(Arc::new(MockTimeTrackingClient::default()), repo);
+
+            assert_eq!(service.timer_flex_factor(&timer), factor);
+            let entry = service.save_timer(&UserId::new(1), None).await.unwrap();
+            assert_eq!(entry.flex_factor, factor);
+
+            let now = OffsetDateTime::now_utc();
+            let edited = service.time_entry_from_edit_request(
+                &EditTimeEntryRequest {
+                    registration_id: "1".to_string(),
+                    project_id: "project-1".into(),
+                    project_name: "Project".to_string(),
+                    activity_id: "activity-1".into(),
+                    activity_name: activity.to_string(),
+                    start_time: now,
+                    end_time: now,
+                    note: String::new(),
+                },
+                "1",
+            );
+            assert_eq!(edited.flex_factor, factor);
+        }
+
+        let service = TimeTrackingServiceImpl::new(
+            Arc::new(MockTimeTrackingClient::default()),
+            Arc::new(MockTimerHistoryRepository {
+                active_timer: Mutex::new(None),
+                saved_end_time: Mutex::new(None),
+            }),
+        );
+        let without_activity = ActiveTimer::new(OffsetDateTime::now_utc());
+        assert_eq!(service.timer_flex_factor(&without_activity), 1.0);
     }
 
     #[tokio::test]

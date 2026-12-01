@@ -63,6 +63,7 @@ class TimerStatusTest(unittest.TestCase):
                         "projectName": "Toki",
                         "activityName": None,
                         "note": "Review",
+                        "flexFactor": 2.0,
                         "ignored": "value",
                     }
                 }
@@ -76,9 +77,16 @@ class TimerStatusTest(unittest.TestCase):
                     "activityId": None,
                     "activityName": None,
                     "note": "Review",
+                    "flexFactor": 2.0,
                 },
             },
         )
+
+    def test_timer_hours_give_an_hour_of_flex_without_a_factor(self) -> None:
+        parsed = timer_status.parse_timer_response(
+            {"timer": {"startTime": "2026-08-22T08:30:00Z"}}
+        )
+        self.assertEqual(parsed["timer"]["flexFactor"], 1.0)
 
     def test_fetch_does_not_forward_authorization_across_redirect(self) -> None:
         sink_called = threading.Event()

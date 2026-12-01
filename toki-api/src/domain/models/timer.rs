@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::{ActivityId, ProjectId, TimerHistoryId, UserId};
+use super::{ActivityId, ProjectId, TimerHistoryId, UserId, DEFAULT_FLEX_FACTOR};
 
 /// A currently running timer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,8 @@ pub struct TimeEntry {
     pub end_time: Option<OffsetDateTime>,
     pub week_number: u8,
     pub status: TimeEntryStatus,
+    /// Flex hours each booked hour gives.
+    pub flex_factor: f64,
 }
 
 impl TimeEntry {
@@ -116,6 +118,7 @@ impl TimeEntry {
             end_time: None,
             week_number: 0,
             status: TimeEntryStatus::Open,
+            flex_factor: DEFAULT_FLEX_FACTOR,
         }
     }
 
@@ -143,6 +146,11 @@ impl TimeEntry {
         self.status = status;
         self
     }
+
+    pub fn with_flex_factor(mut self, flex_factor: f64) -> Self {
+        self.flex_factor = flex_factor;
+        self
+    }
 }
 
 /// Time tracking statistics for a period.
@@ -154,6 +162,8 @@ pub struct WeeklyStats {
     pub remaining_hours: f64,
     pub absence_hours: f64,
     pub covered_hours: f64,
+    /// Covered minus scheduled hours, adjusted for activities whose booked
+    /// hours give more or less flex than an hour each.
     pub period_flex_hours: f64,
 }
 
@@ -168,6 +178,13 @@ impl WeeklyStats {
             remaining_hours: scheduled_hours - covered_hours,
             period_flex_hours: covered_hours - scheduled_hours,
         }
+    }
+
+    /// Adds flex that booked hours give beyond an hour each, negative when
+    /// they give less. The booked hours themselves stay as they are.
+    pub fn with_flex_adjustment(mut self, hours: f64) -> Self {
+        self.period_flex_hours += hours;
+        self
     }
 }
 

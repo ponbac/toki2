@@ -40,6 +40,9 @@ pub trait TimeTrackingClient: Send + Sync + 'static {
         date_range: (Date, Date),
     ) -> Result<WeeklyStats, TimeTrackingError>;
 
+    /// Flex hours each hour booked on an activity gives, by activity name.
+    fn flex_factor(&self, activity_name: &str) -> f64;
+
     /// Get the latest flex balance the provider has settled.
     ///
     /// Returns `None` when the provider keeps no flex balance for the user.

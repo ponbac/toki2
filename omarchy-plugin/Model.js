@@ -13,7 +13,6 @@ function pad(value) {
 function formatHm(hours) {
   var n = Number(hours)
   if (!isFinite(n)) return "00:00"
-  var negative = n < 0
   var abs = Math.abs(n)
   var h = Math.floor(abs)
   var m = Math.round((abs - h) * 60)
@@ -21,6 +20,7 @@ function formatHm(hours) {
     h += 1
     m = 0
   }
+  var negative = n < 0 && (h > 0 || m > 0)
   return (negative ? "-" : "") + pad(h) + ":" + pad(m)
 }
 
@@ -95,9 +95,11 @@ function weekRemaining(week, live, running) {
   return remaining - (running ? live : 0)
 }
 
-function weekFlex(week, live, running) {
+// Overtime gives more or less flex than an hour each, so flex isn't just the
+// hours past the schedule.
+function weekFlex(week, live, running, flexFactor) {
   var flex = week ? Number(week.periodFlexHours || 0) : 0
-  return flex + (running ? live : 0)
+  return flex + (running ? live * flexFactor : 0)
 }
 
 function displayText(value, limit) {

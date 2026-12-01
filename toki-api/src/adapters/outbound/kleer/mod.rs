@@ -20,7 +20,7 @@ use crate::domain::{
         AbsenceChild, AbsenceDayDefault, AbsenceEntry, AbsenceType, Activity, ActivityId,
         CreateAbsencesRequest, CreateTimeEntryRequest, EditTimeEntryRequest, Project, ProjectId,
         SettledFlexBalance, TimeEntry, TimeEntryDayStatus, TimeTrackingCompany, TimerId,
-        WeeklyStats, KLEER_TIME_TRACKING_PROVIDER,
+        WeeklyStats, DEFAULT_FLEX_FACTOR, KLEER_TIME_TRACKING_PROVIDER,
     },
     ports::outbound::{TimeTrackingClient, TimeTrackingProjectCatalog},
     TimeTrackingError,
@@ -80,6 +80,14 @@ const KLEER_ABSENCE_ACTIVITY_NAMES: &[(AbsenceType, &str)] = &[
         AbsenceType::OtherLeaveVacationNotEarned,
         "Övrig frånvaro (Semestergrundande)",
     ),
+];
+/// Flex hours each booked hour gives, for the overtime activities. Kleer's API
+/// exposes no factor, so they are known by name; see `.docs/kleer.md`.
+const KLEER_FLEX_FACTORS: &[(&str, f64)] = &[
+    ("Övertid - Enkel, vardag 06-20", 0.0),
+    ("Övertid - Kvalificerad, övrig tid", 0.0),
+    ("Övertid, komptid 1:1.5", 1.5),
+    ("Övertid, komptid 1:2", 2.0),
 ];
 /// How many months back to look for the latest monthly payroll report.
 const MONTH_REPORT_LOOKBACK: usize = 6;
@@ -519,6 +527,23 @@ impl KleerAdapter {
         (worked_hours, absence_hours)
     }
 
+    /// The flex that project-backed events give beyond an hour each.
+    fn flex_adjustment(events: &[KleerEventReadable], activities: &[KleerActivityReadable]) -> f64 {
+        let factors: HashMap<_, _> = activities
+            .iter()
+            .map(|activity| (activity.id.id, flex_factor(&activity.name)))
+            .collect();
+
+        events
+            .iter()
+            .filter(|event| event.client_project.is_some())
+            .filter_map(|event| {
+                let factor = factors.get(&event.activity.id)?;
+                Some(event.hours * (factor - DEFAULT_FLEX_FACTOR))
+            })
+            .sum()
+    }
+
     fn verify_deletable_absence_event(
         &self,
         event: &KleerEventReadable,
@@ -723,17 +748,21 @@ impl TimeTrackingClient for KleerAdapter {
             .list_schedule_summary(self.target_user_id, date_range.0, date_range.1)
             .await
             .or_else(default_for_missing_payroll_user)?;
-        let absence_activity_map = self.load_absence_activity_map().await?;
+        let activities = self.cached_activities().await?.activity_readables;
+        let absence_activity_map = Self::build_absence_activity_map(&activities)?;
 
         let scheduled_hours = to_domain_scheduled_hours(&schedule.payroll_user_schedule_metadatas);
         let (worked_hours, absence_hours) =
             Self::event_hours(&events.event_readables, &absence_activity_map);
 
-        Ok(WeeklyStats::new(
-            worked_hours,
-            scheduled_hours,
-            absence_hours,
-        ))
+        Ok(
+            WeeklyStats::new(worked_hours, scheduled_hours, absence_hours)
+                .with_flex_adjustment(Self::flex_adjustment(&events.event_readables, &activities)),
+        )
+    }
+
+    fn flex_factor(&self, activity_name: &str) -> f64 {
+        flex_factor(activity_name)
     }
 
     async fn get_settled_flex_balance(
@@ -1165,6 +1194,14 @@ fn default_for_missing_payroll_user<T: Default>(error: KleerError) -> Result<T, 
     }
 }
 
+fn flex_factor(activity_name: &str) -> f64 {
+    let activity_name = activity_name.trim();
+    KLEER_FLEX_FACTORS
+        .iter()
+        .find(|(name, _)| *name == activity_name)
+        .map_or(DEFAULT_FLEX_FACTOR, |(_, factor)| *factor)
+}
+
 fn is_missing_payroll_user(error: &KleerError) -> bool {
     matches!(
         error,
@@ -1569,6 +1606,11 @@ mod tests {
                 },
             ),
         );
+        adapter_for(app).await
+    }
+
+    /// An adapter whose Kleer is `app`.
+    async fn adapter_for(app: axum::Router) -> KleerAdapter {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1652,6 +1694,113 @@ mod tests {
             body: r#"{"message":"InvalidMonthException: Värde 12 är en ogiltig månad"}"#
                 .to_string(),
         }));
+    }
+
+    /// Serves one week with `events` (activity id, project-backed, hours) on
+    /// 40 scheduled hours, with the activities as Kleer names them.
+    async fn adapter_with_week(events: &'static [(i64, bool, f64)]) -> KleerAdapter {
+        use axum::{routing::get, Json, Router};
+        use serde_json::json;
+
+        const ACTIVITIES: &[(i64, &str)] = &[
+            (1, "Development"),
+            (2, "Övertid - Enkel, vardag 06-20"),
+            (3, "Övertid - Kvalificerad, övrig tid "),
+            (4, "Övertid, komptid 1:1.5"),
+            (5, "Övertid, komptid 1:2"),
+            (6, "Semester"),
+        ];
+        let activities: Vec<_> = ACTIVITIES
+            .iter()
+            .map(|(id, name)| json!({ "id": { "id": id }, "name": name }))
+            .collect();
+        let events: Vec<_> = events
+            .iter()
+            .enumerate()
+            .map(|(id, (activity_id, project_backed, hours))| {
+                json!({
+                    "id": { "id": id },
+                    "user": { "id": TARGET_USER_ID },
+                    "activity": { "id": activity_id },
+                    "client-project": project_backed.then(|| json!({ "id": 123 })),
+                    "date": "2026-11-29",
+                    "hours": hours,
+                })
+            })
+            .collect();
+        let schedule = json!([{
+            "date": "2026-11-27",
+            "level-of-employment": 1.0,
+            "gross-hours": 40.0,
+            "net-hours": 40.0,
+            "actual-hours": 40.0,
+        }]);
+
+        let app =
+            Router::new()
+                .route(
+                    "/company/company/activity",
+                    get(move || async move { Json(json!({ "activity-readables": activities })) }),
+                )
+                .route(
+                    "/company/company/event",
+                    get(move || async move { Json(json!({ "event-readables": events })) }),
+                )
+                .route(
+                    "/company/company/payroll/user/{user}/schedule/{from}/to/{to}",
+                    get(move || async move {
+                        Json(json!({ "payroll-user-schedule-metadatas": schedule }))
+                    }),
+                );
+        adapter_for(app).await
+    }
+
+    #[tokio::test]
+    async fn overtime_counts_toward_flex_by_its_activitys_factor() {
+        let week = (date!(2026 - 11 - 23), date!(2026 - 11 - 29));
+        // Booked events, then the week's worked, covered and flex hours.
+        type Case = (&'static [(i64, bool, f64)], f64, f64, f64);
+        let cases: [Case; 6] = [
+            (&[(1, true, 42.0)], 42.0, 42.0, 2.0),
+            (&[(1, true, 40.0), (2, true, 3.0)], 43.0, 43.0, 0.0),
+            (&[(1, true, 40.0), (3, true, 3.0)], 43.0, 43.0, 0.0),
+            (&[(1, true, 40.0), (4, true, 2.0)], 42.0, 42.0, 3.0),
+            (&[(1, true, 40.0), (5, true, 8.0)], 48.0, 48.0, 16.0),
+            // Only project-backed hours are overtime; leave counts as it is.
+            (
+                &[(1, true, 32.0), (6, false, 8.0), (5, false, 8.0)],
+                32.0,
+                40.0,
+                0.0,
+            ),
+        ];
+
+        for (events, worked, covered, flex) in cases {
+            let adapter = adapter_with_week(events).await;
+            let stats = adapter.get_time_info(week).await.unwrap();
+
+            assert_eq!(stats.worked_hours, worked, "{events:?}");
+            assert_eq!(stats.covered_hours, covered, "{events:?}");
+            assert_eq!(stats.remaining_hours, 40.0 - covered, "{events:?}");
+            assert_eq!(stats.period_flex_hours, flex, "{events:?}");
+        }
+    }
+
+    #[test]
+    fn entries_and_activities_carry_their_flex_factor() {
+        for (name, factor) in [("Övertid, komptid 1:2", 2.0), ("Development", 1.0)] {
+            let entry = to_domain_time_entry(
+                &event(1, TARGET_USER_ID, 10, Some(123), 1.0),
+                "Widget API".to_string(),
+                name.to_string(),
+                to_domain_status(KleerStatusType::Open),
+            )
+            .unwrap();
+            let activity = to_domain_activity(&activity(10, name), &ProjectId::from("123"));
+
+            assert_eq!(entry.flex_factor, factor);
+            assert_eq!(activity.flex_factor, factor);
+        }
     }
 
     #[test]

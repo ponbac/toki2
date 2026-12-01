@@ -1,4 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { api } from "../api";
 import { emitBuddyEvent } from "@/lib/buddy/events";
@@ -17,20 +21,22 @@ import {
   useTimeTrackingStore,
 } from "@/hooks/useTimeTrackingStore";
 import {
+  addToCachedTimeInfo,
   applyAbsenceTimeInfoDelta,
-  applyTimeInfoDelta,
   buildTimeEntryFromCreatePayload,
   buildTimeEntryFromSave,
   cancelAbsenceQueries,
   cancelTimeTrackingRangeQueries,
   findCachedAbsence,
   findCachedEntry,
+  findCachedFlexFactor,
   invalidateFlexBalance,
   reloadQueries,
   NO_RANGES,
   type OptimisticRanges,
   removeAbsenceFromCachedRanges,
   removeEntryFromCachedRanges,
+  removeFromCachedTimeInfo,
   replaceAbsencesInCachedRanges,
   replaceEntryInCachedRanges,
   setTimerCache,
@@ -150,12 +156,7 @@ function useSaveTimer(
 
       if (optimisticEntry) {
         upsertEntryInCachedRanges(queryClient, ranges, optimisticEntry);
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          optimisticEntry.date,
-          optimisticEntry.hours,
-        );
+        addToCachedTimeInfo(queryClient, ranges, optimisticEntry);
       }
 
       const restartTimer = vars.restartTimer
@@ -169,6 +170,10 @@ function useSaveTimer(
             hours: 0,
             minutes: 0,
             seconds: 0,
+            flexFactor: findCachedFlexFactor(
+              queryClient,
+              vars.restartTimer.activityId,
+            ),
           } satisfies TimerResponse)
         : null;
 
@@ -200,18 +205,8 @@ function useSaveTimer(
         );
         // The server books the entry on its start's UTC date and with its own
         // end time, so the optimistic hours move to what it booked.
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          c.optimisticEntry.date,
-          -c.optimisticEntry.hours,
-        );
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          data.entry.date,
-          data.entry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, ranges, c.optimisticEntry);
+        addToCachedTimeInfo(queryClient, ranges, data.entry);
       } else {
         upsertEntryInCachedRanges(queryClient, ranges, data.entry);
       }
@@ -232,12 +227,7 @@ function useSaveTimer(
     onError: (error, v, c, mutationContext) => {
       if (c?.optimisticEntry) {
         removeEntryFromCachedRanges(queryClient, c.ranges, c.optimisticId);
-        applyTimeInfoDelta(
-          queryClient,
-          c.ranges,
-          c.optimisticEntry.date,
-          -c.optimisticEntry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, c.ranges, c.optimisticEntry);
       }
       if (c?.previousTimer !== undefined) {
         queryClient.setQueryData(timerQuery.queryKey, c.previousTimer);
@@ -261,17 +251,23 @@ function useSaveTimer(
 }
 
 function mergeOptimisticTimerEdit(
+  queryClient: QueryClient,
   timer: TimerResponse,
   body: EditTimerPayload,
 ): TimerResponse {
+  const activityId = body.activityId ?? timer.activityId;
   return {
     ...timer,
     note: body.userNote ?? timer.note,
     projectId: body.projectId ?? timer.projectId,
     projectName: body.projectName ?? timer.projectName,
-    activityId: body.activityId ?? timer.activityId,
+    activityId,
     activityName: body.activityName ?? timer.activityName,
     startTime: body.startTime ?? timer.startTime,
+    flexFactor:
+      activityId === timer.activityId
+        ? timer.flexFactor
+        : findCachedFlexFactor(queryClient, activityId),
   };
 }
 
@@ -297,7 +293,7 @@ function useEditTimer(options?: DefaultMutationOptions<EditTimerPayload>) {
         current?.timer
           ? {
               ...current,
-              timer: mergeOptimisticTimerEdit(current.timer, vars),
+              timer: mergeOptimisticTimerEdit(queryClient, current.timer, vars),
             }
           : current,
       );
@@ -353,6 +349,7 @@ function useEditProjectRegistration(
       const optimisticEntry = buildTimeEntryFromCreatePayload(
         vars,
         vars.projectRegistrationId,
+        findCachedFlexFactor(queryClient, vars.activityId),
       );
 
       replaceEntryInCachedRanges(
@@ -362,19 +359,9 @@ function useEditProjectRegistration(
         optimisticEntry,
       );
       if (previousEntry) {
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          previousEntry.date,
-          -previousEntry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, ranges, previousEntry);
       }
-      applyTimeInfoDelta(
-        queryClient,
-        ranges,
-        optimisticEntry.date,
-        optimisticEntry.hours,
-      );
+      addToCachedTimeInfo(queryClient, ranges, optimisticEntry);
 
       const optionsContext = await options?.onMutate?.(vars, mutationContext);
       return { ranges, previousEntry, optimisticEntry, optionsContext };
@@ -397,21 +384,11 @@ function useEditProjectRegistration(
       const ranges = c?.ranges ?? NO_RANGES;
       removeEntryFromCachedRanges(queryClient, ranges, v.projectRegistrationId);
       if (c?.optimisticEntry) {
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          c.optimisticEntry.date,
-          -c.optimisticEntry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, ranges, c.optimisticEntry);
       }
       if (c?.previousEntry) {
         upsertEntryInCachedRanges(queryClient, ranges, c.previousEntry);
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          c.previousEntry.date,
-          c.previousEntry.hours,
-        );
+        addToCachedTimeInfo(queryClient, ranges, c.previousEntry);
       }
       return options?.onError?.(error, v, c?.optionsContext, mutationContext);
     },
@@ -453,12 +430,7 @@ function useDeleteProjectRegistration(
         vars.projectRegistrationId,
       );
       if (removedEntry) {
-        applyTimeInfoDelta(
-          queryClient,
-          ranges,
-          removedEntry.date,
-          -removedEntry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, ranges, removedEntry);
       }
 
       const optionsContext = await options?.onMutate?.(vars, mutationContext);
@@ -475,12 +447,7 @@ function useDeleteProjectRegistration(
     onError: (error, v, c, mutationContext) => {
       if (c?.removedEntry) {
         upsertEntryInCachedRanges(queryClient, c.ranges, c.removedEntry);
-        applyTimeInfoDelta(
-          queryClient,
-          c.ranges,
-          c.removedEntry.date,
-          c.removedEntry.hours,
-        );
+        addToCachedTimeInfo(queryClient, c.ranges, c.removedEntry);
       }
       return options?.onError?.(error, v, c?.optionsContext, mutationContext);
     },
@@ -518,14 +485,10 @@ function useCreateProjectRegistration(
       const optimisticEntry = buildTimeEntryFromCreatePayload(
         vars,
         optimisticId,
+        findCachedFlexFactor(queryClient, vars.activityId),
       );
       upsertEntryInCachedRanges(queryClient, ranges, optimisticEntry);
-      applyTimeInfoDelta(
-        queryClient,
-        ranges,
-        optimisticEntry.date,
-        optimisticEntry.hours,
-      );
+      addToCachedTimeInfo(queryClient, ranges, optimisticEntry);
 
       const optionsContext = await options?.onMutate?.(vars, mutationContext);
       return { ranges, optimisticId, optimisticEntry, optionsContext };
@@ -551,12 +514,7 @@ function useCreateProjectRegistration(
           c.ranges,
           c.optimisticEntry.registrationId,
         );
-        applyTimeInfoDelta(
-          queryClient,
-          c.ranges,
-          c.optimisticEntry.date,
-          -c.optimisticEntry.hours,
-        );
+        removeFromCachedTimeInfo(queryClient, c.ranges, c.optimisticEntry);
       }
       return options?.onError?.(error, v, c?.optionsContext, mutationContext);
     },

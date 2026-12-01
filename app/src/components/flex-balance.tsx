@@ -77,6 +77,7 @@ export function FlexBalanceBreakdown(props: {
               <TodayBar
                 coveredHours={today.coveredHours}
                 scheduledHours={today.scheduledHours}
+                flexHours={today.hours}
                 nowHours={nowHours}
               />
             )}
@@ -104,20 +105,26 @@ function PartRow(props: { label: React.ReactNode; hours: number }) {
 
 /**
  * Today's hours against the schedule, with a tick where the balance crosses
- * zero: fill past it and the day ends ahead even if you stop now. Hours past
+ * zero: fill past it and the day ends ahead even if you stop now. Overtime
+ * that gives more or less flex than an hour each leaves the crossing without
+ * a place on the hours, and so without a tick. Hours past
  * the schedule run on in green after a tick at the full day.
  */
 function TodayBar(props: {
   coveredHours: number;
   scheduledHours: number;
+  flexHours: number;
   nowHours: number;
 }) {
   const length = Math.max(props.scheduledHours, props.coveredHours);
   const at = (hours: number) => `${(hours / length) * 100}%`;
-  // Every hour worked adds one to the balance, so it reaches zero this many
+  const hoursGiveOneEach =
+    Math.abs(props.coveredHours - props.scheduledHours - props.flexHours) <
+    0.005;
+  // When every hour worked adds one to the balance, it reaches zero this many
   // hours into the day.
   const zeroAt = props.coveredHours - props.nowHours;
-  const showZero = zeroAt > 0 && zeroAt < length;
+  const showZero = hoursGiveOneEach && zeroAt > 0 && zeroAt < length;
   const over = props.coveredHours > props.scheduledHours;
 
   return (

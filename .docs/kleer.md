@@ -92,7 +92,7 @@ Permanent notes for Toki's Kleer time-tracking integration. Read this before cha
   - `absenceHours`
   - `coveredHours`
   - `periodFlexHours`
-- Toki estimates period flex as `coveredHours - scheduledHours`, where `coveredHours = workedHours + absenceHours`. `periodFlexHours` is a selected-period estimate, not Kleer's stored flex balance.
+- Toki estimates period flex as `coveredHours - scheduledHours`, where `coveredHours = workedHours + absenceHours`. `periodFlexHours` is a selected-period estimate, not Kleer's stored flex balance. Overtime activities adjust it; see Overtime Flex Factors.
 
 ## Locking
 
@@ -118,6 +118,18 @@ Toki's lock and unlock are Kleer's `POST /event/approve` and `POST /event/unlock
 - A report settles the balance as soon as it exists, before it is approved. Live validation on 2026-11-02: the October report was listed by `GET /payroll/monthreport/open` with no `approved` or `certified` field, and `comp-time-balance` had already moved `101.093 -> 109.153` (`+8.06`), matching October's `periodFlexHours` exactly. The UI's "November 2026" report showed `Ingående kompsaldo` `101,09` and `Utgående kompsaldo` `109,15`, and said the salary was still `under justering`. Whether a later adjustment changes the balance has not been observed. So Toki counts any existing report as settled, and production answered `settledThrough` `2026-10-31` with an estimate only from November 1. Approved reports are not listed as open and carry `approved` and `certified` fields.
 - Absence hours come from projectless normal Kleer events whose activity id resolves to a known absence activity. Project-backed events count as worked hours; unknown projectless events count as neither worked nor absence hours.
 - Weekly scheduled hours come from the payroll schedule endpoint. Use `actual-hours` from `payroll-user-schedule-metadatas`; it accounts for employment rate and bank holidays.
+
+## Overtime Flex Factors
+
+- Some activities give more or less flex than an hour per booked hour. The activity, not the project, decides. Kleer's API exposes no factor, only the name and a free-text description, so `KLEER_FLEX_FACTORS` in the adapter lists them by exact trimmed name; every other activity counts 1. A renamed or new overtime activity counts 1 until it is added there.
+- Factors:
+  - `Övertid - Enkel, vardag 06-20` and `Övertid - Kvalificerad, övrig tid` are paid out: 0
+  - `Övertid, komptid 1:1.5`: 1.5
+  - `Övertid, komptid 1:2`: 2
+- Live validation on 2026-12-01: with these factors the November 2026 estimates matched the change in settled balances exactly, for both kinds of paid overtime and for 1:2. 1:1.5 had not been booked; its factor is taken from its name.
+- The factor changes only flex. Worked, covered and remaining hours stay the booked hours, so a week can have nothing remaining and still be short on flex when part of it is paid overtime.
+- Activities, time entries and the active timer carry `flexFactor`. A timer's comes from its stored activity name, so reading the timer needs no Kleer request.
+- Not covered, and counted as 1: travel compensation (`Restidsersättning …`) and on-call (`Beredskap …`) activities. Nobody had booked them between May and November 2026, so what Kleer does with them is unknown.
 
 ## Absence Reporting
 

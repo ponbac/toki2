@@ -2,7 +2,9 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import {
   type AbsenceEntry,
+  type Activity,
   type DateRangeQuery,
+  type FlexFactor,
   type TimeEntry,
   type TimeEntriesQuery,
   type TimerResponse,
@@ -11,6 +13,7 @@ import {
   parseTimeInfoQueryKey,
   timeTrackingQueries,
 } from "./queries/time-tracking";
+import { flexHours } from "../flex-breakdown";
 import { getWeekNumber } from "../utils";
 
 type EntryPayload = {
@@ -28,7 +31,7 @@ type EntryPayload = {
 export function buildTimeEntryFromCreatePayload(
   payload: EntryPayload,
   registrationId: string,
-  syncStatus: TimeEntry["status"] = "open",
+  flexFactor: FlexFactor | undefined,
 ): TimeEntry {
   const start = dayjs(payload.startTime);
   const end = dayjs(payload.endTime);
@@ -45,7 +48,8 @@ export function buildTimeEntryFromCreatePayload(
     startTime: payload.startTime,
     endTime: payload.endTime,
     weekNumber: payload.weekNumber ?? getWeekNumber(start.toDate()),
-    status: syncStatus,
+    status: "open",
+    flexFactor,
   };
 }
 
@@ -53,7 +57,6 @@ export function buildTimeEntryFromSave(
   timer: TimerResponse,
   note: string | undefined,
   registrationId: string,
-  syncStatus: TimeEntry["status"] = "open",
 ): TimeEntry | null {
   if (
     !timer.projectId ||
@@ -75,7 +78,7 @@ export function buildTimeEntryFromSave(
       userNote: note ?? timer.note,
     },
     registrationId,
-    syncStatus,
+    timer.flexFactor,
   );
 }
 
@@ -203,27 +206,37 @@ export function removeAbsenceFromCachedRanges(
   }
 }
 
-export function applyTimeInfoDelta(
+type BookedHours = Pick<TimeEntry, "date" | "hours" | "flexFactor">;
+
+export function addToCachedTimeInfo(
   queryClient: QueryClient,
   ranges: OptimisticRanges,
-  date: string,
-  deltaHours: number,
+  booked: BookedHours,
 ) {
   for (const { params, queryKey } of timeInfoRanges(queryClient, ranges)) {
-    if (!isDateInRange(params, date)) continue;
+    if (!isDateInRange(params, booked.date)) continue;
 
     queryClient.setQueryData(queryKey, (current) => {
       if (!current) return current;
 
       return {
         ...current,
-        workedHours: current.workedHours + deltaHours,
-        coveredHours: current.coveredHours + deltaHours,
-        remainingHours: current.remainingHours - deltaHours,
-        periodFlexHours: current.periodFlexHours + deltaHours,
+        workedHours: current.workedHours + booked.hours,
+        coveredHours: current.coveredHours + booked.hours,
+        remainingHours: current.remainingHours - booked.hours,
+        periodFlexHours:
+          current.periodFlexHours + flexHours(booked.hours, booked.flexFactor),
       };
     });
   }
+}
+
+export function removeFromCachedTimeInfo(
+  queryClient: QueryClient,
+  ranges: OptimisticRanges,
+  booked: BookedHours,
+) {
+  addToCachedTimeInfo(queryClient, ranges, { ...booked, hours: -booked.hours });
 }
 
 export function applyAbsenceTimeInfoDelta(
@@ -382,6 +395,26 @@ export function getCachedTimeEntries(
   return getTimeEntryCaches(queryClient).flatMap(
     ({ entries }) => entries ?? [],
   );
+}
+
+/** An activity's flex factor, from any loaded activity list or entry. */
+export function findCachedFlexFactor(
+  queryClient: QueryClient,
+  activityId: string | null | undefined,
+): FlexFactor | undefined {
+  if (!activityId) return undefined;
+  const activities = queryClient
+    .getQueriesData<Array<Activity>>({
+      queryKey: timeTrackingQueries.activitiesBaseKey,
+    })
+    .flatMap(([, loaded]) => loaded ?? []);
+
+  return [
+    ...activities.filter((item) => item.activity === activityId),
+    ...getCachedTimeEntries(queryClient).filter(
+      (item) => item.activityId === activityId,
+    ),
+  ].find((item) => item.flexFactor !== undefined)?.flexFactor;
 }
 
 export function setTimerCache(

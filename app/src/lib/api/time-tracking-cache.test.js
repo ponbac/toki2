@@ -6,11 +6,14 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 mock.module("./api.ts", () => ({ api: {}, API_URL: "" }));
 
 const {
-  applyTimeInfoDelta,
+  addToCachedTimeInfo,
+  buildTimeEntryFromCreatePayload,
   cancelAbsenceQueries,
   cancelTimeTrackingRangeQueries,
   invalidateFlexBalance,
+  findCachedFlexFactor,
   removeEntryFromCachedRanges,
+  removeFromCachedTimeInfo,
   settleRangeMutation,
   upsertEntryInCachedRanges,
 } = await import("./time-tracking-cache.ts");
@@ -84,9 +87,9 @@ describe("a mutation that starts while a range first loads", () => {
     const today = watch(queryClient, todayKey);
 
     const save = await cancelTimeTrackingRangeQueries(queryClient);
-    applyTimeInfoDelta(queryClient, save, TODAY, 2);
+    addToCachedTimeInfo(queryClient, save, entry("saved", 2));
     await today.answer(dayStats(1));
-    applyTimeInfoDelta(queryClient, save, TODAY, -2);
+    removeFromCachedTimeInfo(queryClient, save, entry("saved", 2));
 
     expect(queryClient.getQueryData(todayKey)).toEqual(dayStats(1));
   });
@@ -145,14 +148,14 @@ describe("overlapping mutations", () => {
     const first = await cancelTimeTrackingRangeQueries(queryClient);
     await today.answer(dayStats(2));
     const second = await cancelTimeTrackingRangeQueries(queryClient);
-    applyTimeInfoDelta(queryClient, second, TODAY, 2);
+    addToCachedTimeInfo(queryClient, second, entry("saved", 2));
     settleRangeMutation(queryClient, first);
     await settled();
 
     expect(today.calls()).toBe(1);
 
     // The second mutation fails and rolls back.
-    applyTimeInfoDelta(queryClient, second, TODAY, -2);
+    removeFromCachedTimeInfo(queryClient, second, entry("saved", 2));
 
     expect(queryClient.getQueryData(todayKey)).toEqual(dayStats(2));
 
@@ -188,7 +191,7 @@ describe("a mutation on a loaded range", () => {
     queryClient.refetchQueries({ queryKey: todayKey });
 
     const save = await cancelTimeTrackingRangeQueries(queryClient);
-    applyTimeInfoDelta(queryClient, save, TODAY, 2);
+    addToCachedTimeInfo(queryClient, save, entry("saved", 2));
     // The reload's answer, from before the save, arrives after it.
     await today.answer(dayStats(1));
 
@@ -201,11 +204,11 @@ describe("a mutation on a loaded range", () => {
     await today.answer(dayStats(1));
 
     const first = await cancelTimeTrackingRangeQueries(queryClient);
-    applyTimeInfoDelta(queryClient, first, TODAY, 2);
+    addToCachedTimeInfo(queryClient, first, entry("saved", 2));
     settleRangeMutation(queryClient, first);
     await settled();
     const second = await cancelTimeTrackingRangeQueries(queryClient);
-    applyTimeInfoDelta(queryClient, second, TODAY, 1);
+    addToCachedTimeInfo(queryClient, second, entry("saved", 1));
     // The first save's reload, cancelled by the second, answers anyway.
     await today.answer(dayStats(3));
     settleRangeMutation(queryClient, second);
@@ -250,5 +253,78 @@ describe("the flex balance after a change", () => {
 
     expect(flex.calls()).toBe(2);
     expect(queryClient.getQueryData(flexKey)).toEqual({ hours: 4 });
+  });
+});
+
+describe("overtime in an optimistic update", () => {
+  const overtime = (factor) => ({
+    ...entry("overtime", 2),
+    activityId: "overtime",
+    flexFactor: factor,
+  });
+
+  test("changing an entry from double to paid overtime takes its flex away", async () => {
+    const queryClient = new QueryClient();
+    // Eight normal hours and two that count double.
+    const before = {
+      ...dayStats(10),
+      periodFlexHours: 4,
+    };
+    queryClient.setQueryData(todayKey, before);
+
+    const edit = await cancelTimeTrackingRangeQueries(queryClient);
+    removeFromCachedTimeInfo(queryClient, edit, overtime(2));
+    addToCachedTimeInfo(queryClient, edit, overtime(0));
+    expect(queryClient.getQueryData(todayKey)).toEqual({
+      ...dayStats(10),
+      periodFlexHours: 0,
+    });
+
+    removeFromCachedTimeInfo(queryClient, edit, overtime(0));
+    addToCachedTimeInfo(queryClient, edit, overtime(2));
+    expect(queryClient.getQueryData(todayKey)).toEqual(before);
+  });
+
+  test("a new entry's factor comes from its activity list or another entry", () => {
+    const queryClient = new QueryClient();
+    expect(findCachedFlexFactor(queryClient, "overtime")).toBeUndefined();
+
+    queryClient.setQueryData(
+      timeTrackingQueries.listActivities("p1").queryKey,
+      [
+        { activity: "a1", activityName: "Development", flexFactor: 1 },
+        { activity: "paid", activityName: "Paid overtime", flexFactor: 0 },
+      ],
+    );
+    // Loaded from a server that doesn't send factors yet.
+    queryClient.setQueryData(
+      timeTrackingQueries.listActivities("p2").queryKey,
+      [{ activity: "overtime", activityName: "Double overtime" }],
+    );
+    queryClient.setQueryData(entriesKey, [overtime(2)]);
+
+    expect(findCachedFlexFactor(queryClient, "paid")).toBe(0);
+    expect(findCachedFlexFactor(queryClient, "overtime")).toBe(2);
+  });
+
+  test("hours with an unknown factor count one for one until the reload", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(todayKey, dayStats(8));
+    const created = buildTimeEntryFromCreatePayload(
+      {
+        ...entry("x", 0),
+        startTime: `${TODAY}T18:00:00Z`,
+        endTime: `${TODAY}T20:00:00Z`,
+        regDay: TODAY,
+        userNote: "",
+      },
+      "new",
+      undefined,
+    );
+
+    const save = await cancelTimeTrackingRangeQueries(queryClient);
+    addToCachedTimeInfo(queryClient, save, created);
+
+    expect(queryClient.getQueryData(todayKey)).toEqual(dayStats(10));
   });
 });

@@ -26,6 +26,10 @@ function dayStats({ scheduledHours = 8, coveredHours = 0 } = {}) {
   };
 }
 
+function timer(hours, flexHours = hours) {
+  return { hours, flexHours };
+}
+
 describe("loadFlexBalanceBeforeToday", () => {
   test("asks for the balance through yesterday", async () => {
     const asked = [];
@@ -85,7 +89,7 @@ describe("flexBreakdown", () => {
     const breakdown = flexBreakdown(
       beforeToday,
       dayStats({ coveredHours: 1.5 }),
-      0,
+      timer(0),
     );
 
     expect(breakdown).toEqual({
@@ -102,7 +106,7 @@ describe("flexBreakdown", () => {
     const breakdown = flexBreakdown(
       beforeToday,
       dayStats({ coveredHours: 1.5 }),
-      0.5,
+      timer(0.5),
     );
 
     expect(breakdown.beforeToday).toBe(5.5);
@@ -121,7 +125,7 @@ describe("flexBreakdown", () => {
         includesToday: false,
       },
       dayStats(),
-      0,
+      timer(0),
     );
 
     expect(breakdown.earlier).toBeNull();
@@ -133,7 +137,7 @@ describe("flexBreakdown", () => {
     const breakdown = flexBreakdown(
       beforeToday,
       dayStats({ scheduledHours: 0 }),
-      0,
+      timer(0),
     );
 
     expect(breakdown.today).toBeNull();
@@ -144,7 +148,7 @@ describe("flexBreakdown", () => {
     const breakdown = flexBreakdown(
       beforeToday,
       dayStats({ scheduledHours: 0, coveredHours: 1 }),
-      0,
+      timer(0),
     );
 
     expect(breakdown.today).toEqual({
@@ -156,7 +160,7 @@ describe("flexBreakdown", () => {
   });
 
   test("the balance before today shows while today's hours load", () => {
-    const breakdown = flexBreakdown(beforeToday, undefined, 0.5);
+    const breakdown = flexBreakdown(beforeToday, undefined, timer(0.5));
 
     expect(breakdown.beforeToday).toBe(5.5);
     expect(breakdown.today).toBeNull();
@@ -170,7 +174,7 @@ describe("flexBreakdown", () => {
         includesToday: true,
       },
       dayStats({ coveredHours: 8 }),
-      0.5,
+      timer(0.5),
     );
 
     expect(breakdown.earlier).toBeNull();
@@ -178,5 +182,38 @@ describe("flexBreakdown", () => {
     expect(breakdown.today).toBeNull();
     expect(breakdown.timerHours).toBe(0.5);
     expect(breakdown.nowHours).toBe(2.5);
+  });
+
+  test("a timer on overtime covers its hours but gives its own flex", () => {
+    const day = dayStats({ coveredHours: 8 });
+    const double = flexBreakdown(beforeToday, day, timer(2, 4));
+    const paid = flexBreakdown(beforeToday, day, timer(2, 0));
+
+    expect(double.today).toEqual({
+      hours: 4,
+      coveredHours: 10,
+      scheduledHours: 8,
+    });
+    expect(double.nowHours).toBe(9.5);
+    expect(paid.today).toEqual({
+      hours: 0,
+      coveredHours: 10,
+      scheduledHours: 8,
+    });
+    expect(paid.nowHours).toBe(5.5);
+  });
+
+  test("a timer on overtime gives its own flex when today is settled", () => {
+    const breakdown = flexBreakdown(
+      {
+        balance: balanceThrough(TODAY, { settledThrough: TODAY }),
+        includesToday: true,
+      },
+      dayStats({ coveredHours: 8 }),
+      timer(0.5, 1),
+    );
+
+    expect(breakdown.timerHours).toBe(1);
+    expect(breakdown.nowHours).toBe(3);
   });
 });

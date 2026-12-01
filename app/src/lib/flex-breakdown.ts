@@ -1,11 +1,20 @@
 import dayjs from "dayjs";
-import type { FlexBalance, WeeklyStats } from "./api/queries/time-tracking";
+import type {
+  FlexBalance,
+  FlexFactor,
+  WeeklyStats,
+} from "./api/queries/time-tracking";
 
 /*
  * The flex balance split into what was booked before today and today's
  * hours so far. Kept apart from the queries so it can be tested without the
  * HTTP client.
  */
+
+/** The flex that booked hours give, an hour each when the factor is unknown. */
+export function flexHours(hours: number, flexFactor: FlexFactor | undefined) {
+  return hours * (flexFactor ?? 1);
+}
 
 /** The balance before today, or through today when the provider has
  * already settled today. */
@@ -46,8 +55,9 @@ export type FlexBreakdown = {
   earlier: { from: string; through: string; hours: number } | null;
   /** `null` when the provider has already settled today. */
   beforeToday: number | null;
-  /** Today's flex so far with the running timer; `null` while today's hours
-   * load, when today is settled, or when nothing is scheduled or booked. */
+  /** Today's flex so far with the running timer, which overtime pulls apart
+   * from covered minus scheduled hours; `null` while today's hours load, when
+   * today is settled, or when nothing is scheduled or booked. */
   today: { hours: number; coveredHours: number; scheduledHours: number } | null;
   /** The running timer on its own row, only when today is settled; otherwise
    * today's row holds it. */
@@ -60,7 +70,8 @@ export type FlexBreakdown = {
 export function flexBreakdown(
   { balance, includesToday }: FlexBalanceBeforeToday,
   todayInfo: WeeklyStats | undefined,
-  unbookedHours: number,
+  /** The running timer's hours and the flex they give. */
+  timer: { hours: number; flexHours: number },
 ): FlexBreakdown {
   const settled = {
     hours: balance.settledHours,
@@ -83,8 +94,8 @@ export function flexBreakdown(
       earlier,
       beforeToday: null,
       today: null,
-      timerHours: unbookedHours > 0 ? unbookedHours : null,
-      nowHours: balance.balanceHours + unbookedHours,
+      timerHours: timer.hours > 0 ? timer.flexHours : null,
+      nowHours: balance.balanceHours + timer.flexHours,
     };
   }
 
@@ -99,8 +110,8 @@ export function flexBreakdown(
     };
   }
 
-  const todayHours = todayInfo.periodFlexHours + unbookedHours;
-  const coveredHours = todayInfo.coveredHours + unbookedHours;
+  const todayHours = todayInfo.periodFlexHours + timer.flexHours;
+  const coveredHours = todayInfo.coveredHours + timer.hours;
   return {
     settled,
     earlier,
