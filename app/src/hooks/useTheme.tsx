@@ -40,6 +40,16 @@ function applyTheme(resolved: ResolvedTheme) {
   root.classList.add(resolved);
 }
 
+/** Colors the installed app's title and status bars like the page background. */
+function syncThemeColor() {
+  const background = getComputedStyle(
+    document.documentElement,
+  ).getPropertyValue("--background");
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", `hsl(${background})`);
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = React.useState<Theme>(getStoredTheme);
   const [resolvedTheme, setResolvedTheme] = React.useState<ResolvedTheme>(
@@ -53,6 +63,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setResolvedTheme(resolved);
     applyTheme(resolved);
   }, []);
+
+  React.useEffect(syncThemeColor, [resolvedTheme]);
 
   // Listen for system theme changes
   React.useEffect(() => {
