@@ -52,7 +52,10 @@ pub async fn get_timer(
     let active_timer = service.get_active_timer(&user.id).await?;
 
     Ok(Json(GetTimerResponse {
-        timer: active_timer.map(TimerResponse::from),
+        timer: active_timer.map(|timer| {
+            let flex_factor = service.timer_flex_factor(&timer);
+            TimerResponse::new(timer, flex_factor)
+        }),
     }))
 }
 
@@ -230,7 +233,8 @@ pub async fn save_timer(
         }
 
         service.start_timer(&user.id, &timer).await?;
-        Some(TimerResponse::from(timer))
+        let flex_factor = service.timer_flex_factor(&timer);
+        Some(TimerResponse::new(timer, flex_factor))
     } else {
         None
     };

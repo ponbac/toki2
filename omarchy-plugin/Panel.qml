@@ -49,6 +49,10 @@ Panel {
   readonly property var weekDays: week && week.days ? week.days : []
   readonly property int dayCount: Model.visibleCount(weekDays, todayLiveHours, running)
   readonly property real workedHours: Model.weekWorked(week, weekLiveHours, running)
+  readonly property real weekFlexHours: Model.weekFlex(week, weekLiveHours, running,
+    timer ? timer.flexFactor : 1)
+  readonly property string weekFlexText: Model.formatHm(weekFlexHours)
+  readonly property bool weekFlexNegative: weekFlexText.charAt(0) === "-"
   readonly property real remainingHours: Model.weekRemaining(week, weekLiveHours, running)
   readonly property real scheduledHours: week ? Number(week.scheduledHours || 40) : 40
   readonly property real meterRatio: scheduledHours > 0
@@ -260,8 +264,8 @@ Panel {
                 anchors.right: parent.right
                 text: root.remainingHours > 0.01
                   ? Model.formatHm(root.remainingHours) + " left"
-                  : "+" + Model.formatHm(Math.abs(Model.weekFlex(root.week, root.weekLiveHours, root.running))) + " flex"
-                color: root.remainingHours > 0.01 ? root.tokiOrange : "#8fbf6a"
+                  : (root.weekFlexNegative ? "" : "+") + root.weekFlexText + " flex"
+                color: root.remainingHours > 0.01 || root.weekFlexNegative ? root.tokiOrange : "#8fbf6a"
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.subtitle
                 font.weight: Font.DemiBold

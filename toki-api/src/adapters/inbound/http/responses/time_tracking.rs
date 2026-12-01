@@ -46,10 +46,13 @@ pub struct TimerResponse {
     pub minutes: i64,
     /// Elapsed seconds (within current minute).
     pub seconds: i64,
+    /// Flex hours each hour of the timer gives once booked: 1 unless the
+    /// activity is overtime.
+    pub flex_factor: f64,
 }
 
-impl From<ActiveTimer> for TimerResponse {
-    fn from(timer: ActiveTimer) -> Self {
+impl TimerResponse {
+    pub fn new(timer: ActiveTimer, flex_factor: f64) -> Self {
         let (hours, minutes, seconds) = timer.elapsed_hms();
         Self {
             start_time: timer.started_at,
@@ -61,6 +64,7 @@ impl From<ActiveTimer> for TimerResponse {
             hours,
             minutes,
             seconds,
+            flex_factor,
         }
     }
 }
@@ -90,6 +94,8 @@ pub struct ActivityResponse {
     pub activity: String,
     /// Activity display name.
     pub activity_name: String,
+    /// Flex hours each booked hour gives: 1 unless the activity is overtime.
+    pub flex_factor: f64,
 }
 
 impl From<Activity> for ActivityResponse {
@@ -97,6 +103,7 @@ impl From<Activity> for ActivityResponse {
         Self {
             activity: activity.id.to_string(),
             activity_name: activity.name,
+            flex_factor: activity.flex_factor,
         }
     }
 }
@@ -141,6 +148,8 @@ pub struct TimeEntryResponse {
     pub week_number: u8,
     /// Attestation status: `open`, `approved`, or `certified`.
     pub status: TimeEntryStatusResponse,
+    /// Flex hours each booked hour gives: 1 unless the activity is overtime.
+    pub flex_factor: f64,
 }
 
 impl From<TimeEntry> for TimeEntryResponse {
@@ -158,6 +167,7 @@ impl From<TimeEntry> for TimeEntryResponse {
             end_time: entry.end_time,
             week_number: entry.week_number,
             status: entry.status.into(),
+            flex_factor: entry.flex_factor,
         }
     }
 }
@@ -232,6 +242,8 @@ pub struct WeeklyStatsResponse {
     pub remaining_hours: f64,
     pub absence_hours: f64,
     pub covered_hours: f64,
+    /// Estimated flex in hours: covered minus scheduled hours, with overtime
+    /// counted by its activity's flex factor.
     pub period_flex_hours: f64,
 }
 

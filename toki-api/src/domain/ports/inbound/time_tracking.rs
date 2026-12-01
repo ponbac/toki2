@@ -29,6 +29,9 @@ pub trait TimeTrackingService: Send + Sync + 'static {
         user_id: &UserId,
     ) -> Result<Option<ActiveTimer>, TimeTrackingError>;
 
+    /// Flex hours each hour of the timer gives once booked.
+    fn timer_flex_factor(&self, timer: &ActiveTimer) -> f64;
+
     /// Start a new timer for a user.
     async fn start_timer(
         &self,

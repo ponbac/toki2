@@ -139,6 +139,11 @@ def parse_timer_response(value: object) -> dict[str, object]:
     if not isinstance(note, str):
         raise ValueError("note must be a string")
     projected["note"] = note
+
+    flex_factor = timer.get("flexFactor", 1)
+    if isinstance(flex_factor, bool) or not isinstance(flex_factor, (int, float)):
+        raise ValueError("flexFactor must be a number")
+    projected["flexFactor"] = float(flex_factor)
     return {"status": "ok", "timer": projected}
 
 

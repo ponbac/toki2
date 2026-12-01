@@ -630,6 +630,7 @@ function TimeSummary(props: { className?: string }) {
     breakdown: flex,
     todayInfo: timeInfoToday,
     timerSeconds,
+    timerFlexHours,
   } = useFlexBreakdown(today);
 
   if (!timeInfo || !timeInfoToday) {
@@ -638,7 +639,7 @@ function TimeSummary(props: { className?: string }) {
 
   const timerHours = timerSeconds / 3600;
   const timeLeft = timeInfo.remainingHours - timerHours;
-  const weekFlex = timeInfo.periodFlexHours + timerHours;
+  const weekFlex = timeInfo.periodFlexHours + timerFlexHours;
   const flexTime = flex?.nowHours ?? weekFlex;
 
   const {

@@ -3,6 +3,7 @@ use kleer::{
     KleerScheduleMetadata, KleerStatusType,
 };
 
+use super::flex_factor;
 use crate::domain::{
     models::{
         AbsenceChild, AbsenceEntry, AbsenceType, Activity, Project, ProjectId, TimeEntry,
@@ -25,6 +26,7 @@ pub fn to_domain_activity(activity: &KleerActivityReadable, project_id: &Project
         activity.name.clone(),
         project_id.clone(),
     )
+    .with_flex_factor(flex_factor(&activity.name))
 }
 
 pub fn to_domain_status(status: KleerStatusType) -> TimeEntryStatus {
@@ -57,6 +59,7 @@ pub fn to_domain_time_entry(
                 .filter(|value| !value.trim().is_empty())
         });
 
+    let flex_factor = flex_factor(&activity_name);
     let entry = TimeEntry::new(
         event.id.id.to_string(),
         project_id.id.to_string(),
@@ -67,7 +70,8 @@ pub fn to_domain_time_entry(
         event.hours,
     )
     .with_week_number(event.date.iso_week())
-    .with_status(status);
+    .with_status(status)
+    .with_flex_factor(flex_factor);
 
     Ok(match note {
         Some(note) => entry.with_note(note),

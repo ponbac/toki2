@@ -298,6 +298,10 @@ export type TimeTrackingConnectionStatus = {
   providerUserName: string | null;
 };
 
+/** Flex hours each booked hour gives: 1 unless the activity is overtime. Left
+ * out of an optimistic update that doesn't know it; see `flexHours`. */
+export type FlexFactor = number;
+
 /** Active timer response. */
 export type TimerResponse = {
   startTime: string;
@@ -309,6 +313,7 @@ export type TimerResponse = {
   hours: number;
   minutes: number;
   seconds: number;
+  flexFactor?: FlexFactor;
 };
 
 /** Timer history entry from the database. */
@@ -354,6 +359,7 @@ export type Project = {
 export type Activity = {
   activity: string;
   activityName: string;
+  flexFactor?: FlexFactor;
 };
 
 export type TimeEntry = {
@@ -369,6 +375,7 @@ export type TimeEntry = {
   endTime: string | null;
   weekNumber: number;
   status: TimeEntryStatus;
+  flexFactor?: FlexFactor;
 };
 
 export type TimeEntryStatus = "open" | "approved" | "certified";

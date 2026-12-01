@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTimeTrackingTimer } from "@/hooks/useTimeTrackingStore";
 import { timeTrackingQueries } from "./api/queries/time-tracking";
-import { flexBreakdown } from "./flex-breakdown";
+import { flexBreakdown, flexHours } from "./flex-breakdown";
 import { formatHoursMinutes } from "./utils";
 
 /**
@@ -18,13 +18,26 @@ export function useFlexBreakdown(today: string) {
     ...timeTrackingQueries.timeInfo({ from: today, to: today }),
     staleTime: 60 * 1000,
   });
+  const { data: flexFactor } = useQuery({
+    ...timeTrackingQueries.getTimer(),
+    // The layout owns polling; this observer only reads its shared cache.
+    enabled: false,
+    select: (data) => data.timer?.flexFactor,
+  });
   const timerSeconds = useTimeTrackingTimer().timeSeconds ?? 0;
+  const timerHours = timerSeconds / 3600;
+  const timerFlexHours = flexHours(timerHours, flexFactor);
 
   return {
     breakdown:
-      balance && flexBreakdown(balance, todayInfo, timerSeconds / 3600),
+      balance &&
+      flexBreakdown(balance, todayInfo, {
+        hours: timerHours,
+        flexHours: timerFlexHours,
+      }),
     todayInfo,
     timerSeconds,
+    timerFlexHours,
   };
 }
 
